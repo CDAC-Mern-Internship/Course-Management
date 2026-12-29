@@ -4,6 +4,7 @@ const db = require("../utils/dbConnection")
 
 const router = express.Router()
 const app = (express.json())
+const jwt=require('jsonwebtoken')
 
 router.post("/add", async (req, res) => {
 
@@ -61,6 +62,33 @@ router.put("/activate/:user_id", async (req, res) => {
     const [result] = await db.execute(sql, [req.params.user_id])
     res.json(success({ count: result.affectedRows }))
     
+})
+
+router.post('/signin',async(req,res)=>{
+    const {email,password}=req.body
+    const sql="select * from users where email=?";
+    const [row] = await db.execute(sql, [email]);
+
+    if(row.length==0)
+    {
+        res.json(error("Invalid email or password"))
+        return 
+    }
+    
+    const user =row[0]
+    if(user.password===password)
+    {
+         const token=jwt.sign({id:user.user_id,name:user.name,email:user.email},process.env.JWT_SECRET)
+         //id,name,email passing in payload
+         res.json(success({token,id:user.user_id,name:user.name,email:user.email}))
+
+    }
+    else
+    {
+        // if password doesn't match, return error
+        res.json(error("Invalid email or password"))
+    }  
+
 })
 
 module.exports = router
