@@ -6,7 +6,7 @@ app.use(express.json())
 // Import routers
 
 const moduleRoutes = require("./routers/moduleRoutes");
-const courseRoutes=require("./routers/courseRoutes");
+const courseRoutes=require("./routers/courseRoute");
 const staffRoutes = require('./routers/staffRoutes')
 const teaching_logRoute=require('./routers/teaching_logRoute')
 const authRoute=require('./routers/authRoutes')
