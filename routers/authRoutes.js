@@ -1,3 +1,12 @@
+const express=require('express')
+const db=require('../utils/dbConnection')
+const dotenv=require('dotenv').config()
+const {success,error}=require('../utils/apiResponse')
+const router=express.Router()
+const {authentication}=require('../middlewares/authMiddleware')
+
+router.get("/",authentication,async(req,res)=>
+{
 const express = require('express')
 const dotenv = require('dotenv').config()
 
@@ -15,4 +24,5 @@ router.get("/", authentication, async(req,res) => {
    
 })
 
+module.exports=router;
 module.exports = router
