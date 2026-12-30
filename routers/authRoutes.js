@@ -1,12 +1,11 @@
 const express=require('express')
 const db=require('../utils/dbConnection')
-const dotenv=require('dotenv')
-dotenv.config()
+const dotenv=require('dotenv').config()
 const {success,error}=require('../utils/apiResponse')
 const router=express.Router()
-const {authontication}=require('../middlewares/authMiddleware')
+const {authentication}=require('../middlewares/authMiddleware')
 
-router.get("/",authontication,async(req,res)=>
+router.get("/",authentication,async(req,res)=>
 {
    const sql="select * from teaching_logs";
    const [teaching_logs]=await db.execute(sql);
@@ -18,4 +17,3 @@ router.get("/",authontication,async(req,res)=>
 })
 
 module.exports=router;
-
