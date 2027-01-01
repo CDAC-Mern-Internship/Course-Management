@@ -7,10 +7,10 @@ const { checkAdmin, checkStaff } = require("../middlewares/roleMiddleware");
 const router = express.Router();
 router.use(verifyToken);
 
-const fixTime = (t) => (typeof t === "string" && /^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/.test(t.trim()) ? (t.trim().length === 5 ? t.trim() + ":00" : t.trim()) : null);
+const fixTime = (t) => (t && t.length === 5 ? t + ":00" : t);
 
 // POST /logs/add (Staff - staff_id always comes from JWT)
-router.post("/add", checkStaff, async (req, res, next) => {
+router.post("/add", checkStaff, async (req, res) => {
   try {
     const staffId = req.user.user_id;
     const scheduleId = Number(req.body.scheduleId || req.body.schedule_id);
@@ -18,21 +18,17 @@ router.post("/add", checkStaff, async (req, res, next) => {
     const start = fixTime(req.body.actualStartTime || req.body.actual_start_time);
     const end = fixTime(req.body.actualEndTime || req.body.actual_end_time);
     const hours = Number(req.body.hoursCompleted || req.body.hours_completed);
-    const remarks = req.body.remarks !== undefined ? req.body.remarks : (req.body.remark || null);
+    const remarks = req.body.remarks || req.body.remark || null;
 
-    if (!Number.isInteger(scheduleId) || scheduleId <= 0 || !topics || !start || !end) {
+    if (!scheduleId || !topics || !start || !end) {
       return res.status(400).json(error("scheduleId, topicsCovered, actualStartTime, and actualEndTime are required"));
     }
-    if (end <= start) {
-      return res.status(400).json(error("actualEndTime must be later than actualStartTime"));
-    }
-    if (!Number.isFinite(hours) || hours <= 0) {
-      return res.status(400).json(error("hoursCompleted must be a positive number"));
-    }
+    if (end <= start) return res.status(400).json(error("actualEndTime must be later than actualStartTime"));
+    if (hours <= 0) return res.status(400).json(error("hoursCompleted must be a positive number"));
 
-    const [schedules] = await db.execute("SELECT schedule_id, status FROM schedules WHERE schedule_id = ?", [scheduleId]);
-    if (schedules.length === 0) return res.status(404).json(error("Schedule not found"));
-    if (schedules[0].status === "cancelled") return res.status(400).json(error("Cannot submit teaching log for a cancelled schedule"));
+    const [sched] = await db.execute("SELECT status FROM schedules WHERE schedule_id = ?", [scheduleId]);
+    if (sched.length === 0) return res.status(404).json(error("Schedule not found"));
+    if (sched[0].status === "cancelled") return res.status(400).json(error("Cannot submit teaching log for a cancelled schedule"));
 
     const [assigned] = await db.execute("SELECT schedule_staff_id FROM schedule_staff WHERE schedule_id = ? AND staff_id = ?", [scheduleId, staffId]);
     if (assigned.length === 0) return res.status(403).json(error("Access denied. You are not assigned to this schedule"));
@@ -48,12 +44,12 @@ router.post("/add", checkStaff, async (req, res, next) => {
     const [rows] = await db.execute("SELECT *, remark AS remarks FROM teaching_logs WHERE log_id = ?", [result.insertId]);
     res.status(201).json(success("Teaching log submitted successfully", rows[0]));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 
 // GET /logs/my (Staff)
-router.get("/my", checkStaff, async (req, res, next) => {
+router.get("/my", checkStaff, async (req, res) => {
   try {
     const [rows] = await db.execute(
       `SELECT tl.*, tl.remark AS remarks, c.course_name, m.module_name, s.schedule_date
@@ -66,12 +62,12 @@ router.get("/my", checkStaff, async (req, res, next) => {
     );
     res.json(success("Your teaching logs fetched successfully", rows));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 
 // GET /logs/all (Admin)
-router.get("/all", checkAdmin, async (req, res, next) => {
+router.get("/all", checkAdmin, async (req, res) => {
   try {
     const [rows] = await db.execute(
       `SELECT tl.*, tl.remark AS remarks, u.name AS staff_name, c.course_name, m.module_name, s.schedule_date
@@ -84,40 +80,31 @@ router.get("/all", checkAdmin, async (req, res, next) => {
     );
     res.json(success("All teaching logs fetched successfully", rows));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 
-// GET /logs/:logId (Admin, or owning Staff)
-router.get("/:logId", async (req, res, next) => {
+// GET /logs/:logId (Admin, or own log for Staff)
+router.get("/:logId", async (req, res) => {
   try {
-    const logId = Number(req.params.logId);
-    if (!Number.isInteger(logId) || logId <= 0) {
-      return res.status(400).json(error("Invalid log ID"));
-    }
-    const [rows] = await db.execute("SELECT *, remark AS remarks FROM teaching_logs WHERE log_id = ?", [logId]);
+    const [rows] = await db.execute("SELECT *, remark AS remarks FROM teaching_logs WHERE log_id = ?", [req.params.logId]);
     if (rows.length === 0) return res.status(404).json(error("Teaching log not found"));
     if (req.user.role === "staff" && rows[0].staff_id !== req.user.user_id) {
       return res.status(403).json(error("Access denied. You can only view your own teaching logs"));
     }
     res.json(success("Teaching log fetched successfully", rows[0]));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 
-// PUT /logs/:logId/review (Admin - approve or reject)
-router.put("/:logId/review", checkAdmin, async (req, res, next) => {
+// PUT /logs/:logId/review (Admin)
+router.put("/:logId/review", checkAdmin, async (req, res) => {
   const conn = await db.getConnection();
   try {
-    const logId = Number(req.params.logId);
-    if (!Number.isInteger(logId) || logId <= 0) {
-      return res.status(400).json(error("Invalid log ID"));
-    }
-
-    const decision = (req.body.status || req.body.action || "").trim().toLowerCase();
+    const logId = req.params.logId;
+    const status = (req.body.status || "").toLowerCase();
     const reason = (req.body.rejectionReason || req.body.rejection_reason || "").trim();
-    const status = decision === "approve" ? "approved" : (decision === "reject" ? "rejected" : decision);
 
     if (status !== "approved" && status !== "rejected") {
       return res.status(400).json(error("Status must be approved or rejected"));
@@ -142,14 +129,12 @@ router.put("/:logId/review", checkAdmin, async (req, res, next) => {
       [status, req.user.user_id, status === "rejected" ? reason : null, logId]
     );
 
+    // Mark schedule completed only when all assigned staff logs are approved
     let scheduleCompleted = false;
     if (status === "approved") {
       const scheduleId = rows[0].schedule_id;
       const [[assigned]] = await conn.execute("SELECT COUNT(*) AS count FROM schedule_staff WHERE schedule_id = ?", [scheduleId]);
-      const [[approved]] = await conn.execute(
-        "SELECT COUNT(*) AS count FROM teaching_logs WHERE schedule_id = ? AND status = 'approved'",
-        [scheduleId]
-      );
+      const [[approved]] = await conn.execute("SELECT COUNT(*) AS count FROM teaching_logs WHERE schedule_id = ? AND status = 'approved'", [scheduleId]);
       if (assigned.count > 0 && approved.count >= assigned.count) {
         await conn.execute("UPDATE schedules SET status = 'completed' WHERE schedule_id = ?", [scheduleId]);
         scheduleCompleted = true;
@@ -163,47 +148,32 @@ router.put("/:logId/review", checkAdmin, async (req, res, next) => {
       { ...updated[0], schedule_marked_completed: scheduleCompleted }
     ));
   } catch (err) {
-    await conn.rollback().catch(() => {});
-    next(err);
+    await conn.rollback();
+    res.status(500).json(error("Internal server error"));
   } finally {
     conn.release();
   }
 });
 
 // PUT /logs/:logId (Staff - pending or rejected only)
-router.put("/:logId", checkStaff, async (req, res, next) => {
+router.put("/:logId", checkStaff, async (req, res) => {
   try {
-    const logId = Number(req.params.logId);
-    if (!Number.isInteger(logId) || logId <= 0) {
-      return res.status(400).json(error("Invalid log ID"));
-    }
-
+    const logId = req.params.logId;
     const [rows] = await db.execute("SELECT * FROM teaching_logs WHERE log_id = ?", [logId]);
     if (rows.length === 0) return res.status(404).json(error("Teaching log not found"));
 
     const old = rows[0];
-    if (old.staff_id !== req.user.user_id) {
-      return res.status(403).json(error("Access denied. You can only update your own teaching logs"));
-    }
-    if (old.status === "approved") {
-      return res.status(409).json(error("Approved teaching logs cannot be updated"));
-    }
+    if (old.staff_id !== req.user.user_id) return res.status(403).json(error("Access denied. You can only update your own teaching logs"));
+    if (old.status === "approved") return res.status(409).json(error("Approved teaching logs cannot be updated"));
 
-    const topics =
-      req.body.topicsCovered !== undefined || req.body.topics_covered !== undefined
-        ? (req.body.topicsCovered || req.body.topics_covered || "").trim()
-        : old.topics_covered;
-    const start = req.body.actualStartTime || req.body.actual_start_time ? fixTime(req.body.actualStartTime || req.body.actual_start_time) : old.actual_start_time;
-    const end = req.body.actualEndTime || req.body.actual_end_time ? fixTime(req.body.actualEndTime || req.body.actual_end_time) : old.actual_end_time;
-    const hours =
-      req.body.hoursCompleted !== undefined || req.body.hours_completed !== undefined
-        ? Number(req.body.hoursCompleted ?? req.body.hours_completed)
-        : Number(old.hours_completed);
-    const remarks = req.body.remarks !== undefined ? req.body.remarks : (req.body.remark !== undefined ? req.body.remark : old.remark);
+    const topics = req.body.topicsCovered || req.body.topics_covered || old.topics_covered;
+    const start = fixTime(req.body.actualStartTime || req.body.actual_start_time) || old.actual_start_time;
+    const end = fixTime(req.body.actualEndTime || req.body.actual_end_time) || old.actual_end_time;
+    const hours = Number(req.body.hoursCompleted || req.body.hours_completed || old.hours_completed);
+    const remarks = req.body.remarks !== undefined ? req.body.remarks : old.remark;
 
-    if (!topics) return res.status(400).json(error("topicsCovered cannot be empty"));
-    if (!start || !end || end <= start) return res.status(400).json(error("actualEndTime must be later than actualStartTime"));
-    if (!Number.isFinite(hours) || hours <= 0) return res.status(400).json(error("hoursCompleted must be a positive number"));
+    if (end <= start) return res.status(400).json(error("actualEndTime must be later than actualStartTime"));
+    if (hours <= 0) return res.status(400).json(error("hoursCompleted must be a positive number"));
 
     const wasRejected = old.status === "rejected";
     await db.execute(
@@ -212,36 +182,25 @@ router.put("/:logId", checkStaff, async (req, res, next) => {
       [topics, start, end, hours, remarks, logId]
     );
     const [updated] = await db.execute("SELECT *, remark AS remarks FROM teaching_logs WHERE log_id = ?", [logId]);
-    res.json(success(
-      wasRejected ? "Teaching log updated and resubmitted as pending" : "Teaching log updated successfully",
-      updated[0]
-    ));
+    res.json(success(wasRejected ? "Teaching log updated and resubmitted as pending" : "Teaching log updated successfully", updated[0]));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 
 // DELETE /logs/:logId (Staff - pending or rejected only)
-router.delete("/:logId", checkStaff, async (req, res, next) => {
+router.delete("/:logId", checkStaff, async (req, res) => {
   try {
-    const logId = Number(req.params.logId);
-    if (!Number.isInteger(logId) || logId <= 0) {
-      return res.status(400).json(error("Invalid log ID"));
-    }
-
-    const [rows] = await db.execute("SELECT staff_id, status FROM teaching_logs WHERE log_id = ?", [logId]);
+    const id = Number(req.params.logId);
+    const [rows] = await db.execute("SELECT staff_id, status FROM teaching_logs WHERE log_id = ?", [id]);
     if (rows.length === 0) return res.status(404).json(error("Teaching log not found"));
-    if (rows[0].staff_id !== req.user.user_id) {
-      return res.status(403).json(error("Access denied. You can only delete your own teaching logs"));
-    }
-    if (rows[0].status === "approved") {
-      return res.status(409).json(error("Approved teaching logs cannot be deleted"));
-    }
+    if (rows[0].staff_id !== req.user.user_id) return res.status(403).json(error("Access denied. You can only delete your own teaching logs"));
+    if (rows[0].status === "approved") return res.status(409).json(error("Approved teaching logs cannot be deleted"));
 
-    await db.execute("DELETE FROM teaching_logs WHERE log_id = ?", [logId]);
-    res.json(success("Teaching log deleted successfully", { log_id: logId }));
+    await db.execute("DELETE FROM teaching_logs WHERE log_id = ?", [id]);
+    res.json(success("Teaching log deleted successfully", { log_id: id }));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 

@@ -6,8 +6,8 @@ const { success, error } = require("../utils/apiResponse");
 
 const router = express.Router();
 
-// POST /auth/login (Admin and Staff)
-router.post("/login", async (req, res, next) => {
+// POST /auth/login
+router.post("/login", async (req, res) => {
   try {
     const email = (req.body.email || "").trim().toLowerCase();
     const password = req.body.password || "";
@@ -29,7 +29,6 @@ router.post("/login", async (req, res, next) => {
     if (!match) {
       return res.status(401).json(error("Invalid email or password"));
     }
-
     if (user.status !== "active") {
       return res.status(403).json(error("Your account is inactive. Please contact admin"));
     }
@@ -40,10 +39,10 @@ router.post("/login", async (req, res, next) => {
       { expiresIn: "24h" }
     );
 
-    delete user.password; // never send password in response
+    delete user.password;
     res.json(success("Login successful", { token, user }));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 

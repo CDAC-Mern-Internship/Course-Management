@@ -1,6 +1,6 @@
 const express = require("express");
 const db = require("../utils/dbConnection");
-const { success } = require("../utils/apiResponse");
+const { success, error } = require("../utils/apiResponse");
 const { verifyToken } = require("../middlewares/authMiddleware");
 const { checkAdmin, checkStaff } = require("../middlewares/roleMiddleware");
 
@@ -8,24 +8,18 @@ const router = express.Router();
 router.use(verifyToken);
 
 // GET /dashboard/admin
-router.get("/admin", checkAdmin, async (req, res, next) => {
+router.get("/admin", checkAdmin, async (req, res) => {
   try {
     const [[staff]] = await db.execute("SELECT COUNT(*) AS count FROM users WHERE role='staff' AND status='active'");
     const [[courses]] = await db.execute(
-      `SELECT COUNT(*) AS total,
-         SUM(status='ongoing') AS ongoing,
-         SUM(status='upcoming') AS upcoming
-       FROM courses`
+      "SELECT COUNT(*) AS total, SUM(status='ongoing') AS ongoing, SUM(status='upcoming') AS upcoming FROM courses"
     );
     const [[schedules]] = await db.execute(
       "SELECT COUNT(*) AS total, SUM(status='completed') AS completed FROM schedules"
     );
     const [[logs]] = await db.execute(
-      `SELECT COUNT(*) AS total,
-         SUM(status='pending') AS pending,
-         SUM(status='approved') AS approved,
-         SUM(status='rejected') AS rejected,
-         COALESCE(SUM(CASE WHEN status='approved' THEN hours_completed ELSE 0 END), 0) AS hours
+      `SELECT COUNT(*) AS total, SUM(status='pending') AS pending, SUM(status='approved') AS approved,
+         SUM(status='rejected') AS rejected, COALESCE(SUM(CASE WHEN status='approved' THEN hours_completed ELSE 0 END), 0) AS hours
        FROM teaching_logs`
     );
 
@@ -43,29 +37,24 @@ router.get("/admin", checkAdmin, async (req, res, next) => {
       totalApprovedTeachingHours: Number(logs.hours || 0),
     }));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 
 // GET /dashboard/staff
-router.get("/staff", checkStaff, async (req, res, next) => {
+router.get("/staff", checkStaff, async (req, res) => {
   try {
     const staffId = req.user.user_id;
     const [[schedules]] = await db.execute(
-      `SELECT COUNT(*) AS total,
-         SUM(s.status='scheduled') AS upcoming,
-         SUM(s.status='completed') AS completed,
-         SUM(s.status='missed') AS missed
+      `SELECT COUNT(*) AS total, SUM(s.status='scheduled') AS upcoming,
+         SUM(s.status='completed') AS completed, SUM(s.status='missed') AS missed
        FROM schedule_staff ss JOIN schedules s ON ss.schedule_id = s.schedule_id
        WHERE ss.staff_id = ?`,
       [staffId]
     );
     const [[logs]] = await db.execute(
-      `SELECT COUNT(*) AS total,
-         SUM(status='pending') AS pending,
-         SUM(status='approved') AS approved,
-         SUM(status='rejected') AS rejected,
-         COALESCE(SUM(CASE WHEN status='approved' THEN hours_completed ELSE 0 END), 0) AS hours
+      `SELECT COUNT(*) AS total, SUM(status='pending') AS pending, SUM(status='approved') AS approved,
+         SUM(status='rejected') AS rejected, COALESCE(SUM(CASE WHEN status='approved' THEN hours_completed ELSE 0 END), 0) AS hours
        FROM teaching_logs WHERE staff_id = ?`,
       [staffId]
     );
@@ -82,7 +71,7 @@ router.get("/staff", checkStaff, async (req, res, next) => {
       totalApprovedTeachingHours: Number(logs.hours || 0),
     }));
   } catch (err) {
-    next(err);
+    res.status(500).json(error("Internal server error"));
   }
 });
 
